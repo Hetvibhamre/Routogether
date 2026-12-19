@@ -1,0 +1,274 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String           @id @default(uuid())
+  email           String           @unique
+  passwordHash    String
+  fullName        String
+  phone           String?
+  role            String           @default("CUSTOMER") // CUSTOMER, ADMIN, OPS_MANAGER
+  city            String?
+  avatarUrl       String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  profile         UserProfile?
+  createdGroups   TravelGroup[]    @relation("GroupCreator")
+  groupPassengers GroupPassenger[]
+  bookings        Booking[]
+  notifications   Notification[]
+  supportTickets  SupportTicket[]
+  savedRoutes     SavedRoute[]
+  auditLogs       AuditLog[]       @relation("AdminAudit")
+}
+
+model UserProfile {
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bio                 String?
+  preferredTransport  String?  // FLIGHT, TRAIN, BUS, PRIVATE_CHARTER, ANY
+  travelFrequency     String?  // OCCASIONAL, FREQUENT, FESTIVAL_ONLY
+  emergencyContact    String?
+  verifiedIdentity    Boolean  @default(false)
+  updatedAt           DateTime @updatedAt
+}
+
+model TravelGroup {
+  id                   String            @id @default(uuid())
+  groupCode            String            @unique
+  title                String
+  originCity           String
+  destinationCity      String
+  travelDate           String            // YYYY-MM-DD
+  returnDate           String?           // Optional YYYY-MM-DD
+  dateFlexibilityDays  Int               @default(0) // 0, 1, 2, 3
+  preferredTransport   String            // FLIGHT, TRAIN, BUS, PRIVATE_CHARTER, MULTI_MODAL
+  departureTimeSlot    String            @default("ANY") // MORNING, AFTERNOON, EVENING, NIGHT, ANY
+  status               String            @default("COLLECTING") 
+  // CREATED, COLLECTING, THRESHOLD_REACHED, NEGOTIATION_INITIATED, QUOTE_RECEIVED, OFFER_SENT, BOOKING_IN_PROGRESS, CONFIRMED, CLOSED, CANCELLED
+
+  minThreshold         Int               @default(25)
+  maxCapacity          Int               @default(60)
+  targetBudgetPerPax   Float             // In INR
+  estIndividualFare    Float             // Baseline single retail price
+  estimatedGroupFare   Float?            // Indicative / estimated negotiated fare
+  
+  creatorId            String
+  creator              User              @relation("GroupCreator", fields: [creatorId], references: [id])
+  
+  description          String?
+  cancellationReason   String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  passengers           GroupPassenger[]
+  quotations           ProviderQuotation[]
+  offers               GroupOffer[]
+  bookings             Booking[]
+  supportTickets       SupportTicket[]
+}
+
+model GroupPassenger {
+  id                   String       @id @default(uuid())
+  groupId              String
+  group                TravelGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  userId               String
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  passengerCount       Int          @default(1)
+  stage                String       @default("INTERESTED") // INTERESTED, COMMITTED, CONFIRMED
+  maxBudgetPerPax      Float
+  flexibleDates        Boolean      @default(true)
+  specialRequirements  String?
+  joinedAt             DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  @@unique([groupId, userId])
+}
+
+model TransportProvider {
+  id                   String               @id @default(uuid())
+  name                 String
+  code                 String               @unique // e.g. INDIGO, AIR_INDIA, ZINGBUS, INTRCITY, VRL
+  category             String               // FLIGHT, BUS, TRAIN_PARTNER, PRIVATE_CHARTER
+  contactEmail         String
+  contactPhone         String
+  routesServed         String               // JSON string or comma-separated list
+  supportedMinGroupSize Int                 @default(15)
+  rating               Float                @default(4.5)
+  status               String               @default("ACTIVE") // ACTIVE, INACTIVE
+  verified             Boolean              @default(true)
+  logoUrl              String?
+  createdAt            DateTime             @default(now())
+
+  quotations           ProviderQuotation[]
+}
+
+model TransportRoute {
+  id                   String   @id @default(uuid())
+  originCity           String
+  destinationCity      String
+  mode                 String   // FLIGHT, TRAIN, BUS, PRIVATE_CHARTER
+  standardDurationHours Float
+  avgIndividualFare    Float
+  popularFestivalSeason String? // DIWALI, HOLI, CHHATH, CHRISTMAS, VACATION
+  frequencyDaily       Int      @default(5)
+  createdAt            DateTime @default(now())
+}
+
+model ProviderQuotation {
+  id                   String            @id @default(uuid())
+  groupId              String
+  group                TravelGroup       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  providerId           String
+  provider             TransportProvider @relation(fields: [providerId], references: [id])
+  
+  transportMode        String
+  totalQuotedFare      Float
+  perPaxFare           Float
+  seatsAllocated       Int
+  taxesAndFees         Float             @default(0)
+  cancellationPolicy   String
+  baggageDetails       String?
+  validUntil           DateTime
+  status               String            @default("PENDING") // PENDING, ACCEPTED, REJECTED, EXPIRED
+  termsConditions      String?
+  notes                String?
+  createdAt            DateTime          @default(now())
+
+  offers               GroupOffer[]
+}
+
+model GroupOffer {
+  id                   String            @id @default(uuid())
+  groupId              String
+  group                TravelGroup       @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  quotationId          String
+  quotation            ProviderQuotation @relation(fields: [quotationId], references: [id], onDelete: Cascade)
+  
+  title                String
+  offerPerPaxFare      Float
+  originalRetailPerPax Float
+  bookingFeePerPax     Float             @default(199)
+  expiresAt            DateTime
+  status               String            @default("ACTIVE") // ACTIVE, ACCEPTED, EXPIRED, WITHDRAWN
+  summaryTerms         String
+  createdAt            DateTime          @default(now())
+
+  bookings             Booking[]
+}
+
+model Booking {
+  id                   String       @id @default(uuid())
+  bookingReference     String       @unique // e.g. RTG-2026-X89A
+  groupId              String
+  group                TravelGroup  @relation(fields: [groupId], references: [id])
+  userId               String
+  user                 User         @relation(fields: [userId], references: [id])
+  offerId              String?
+  offer                GroupOffer?  @relation(fields: [offerId], references: [id])
+  
+  passengerCount       Int          @default(1)
+  baseAmount           Float
+  bookingFee           Float
+  totalPaid            Float
+  status               String       @default("CONFIRMED") // PENDING_PAYMENT, CONFIRMED, CANCELLED, REFUNDED
+  ticketDetailsJson    String?      // PNR, Flight/Bus No, Seat Nos, Departure Time
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  payments             Payment[]
+  refunds              Refund[]
+}
+
+model Payment {
+  id                   String    @id @default(uuid())
+  bookingId            String
+  booking              Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  
+  paymentGateway       String    @default("SIMULATED_RAZORPAY")
+  gatewayPaymentId     String?
+  gatewayOrderId       String?
+  amount               Float
+  currency             String    @default("INR")
+  status               String    @default("SUCCESS") // INITIATED, SUCCESS, FAILED, REFUNDED
+  paymentMethod        String    @default("UPI")     // UPI, CARD, NETBANKING
+  paidAt               DateTime  @default(now())
+  failureReason        String?
+}
+
+model Refund {
+  id                   String    @id @default(uuid())
+  bookingId            String
+  booking              Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  paymentId            String?
+  
+  amount               Float
+  reason               String
+  status               String    @default("PROCESSED") // REQUESTED, APPROVED, PROCESSED, REJECTED
+  requestedAt          DateTime  @default(now())
+  processedAt          DateTime?
+}
+
+model Notification {
+  id                   String    @id @default(uuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title                String
+  message              String
+  type                 String    @default("GENERAL") // GROUP_UPDATE, THRESHOLD_MET, OFFER_AVAILABLE, BOOKING_CONFIRMED, GENERAL
+  isRead               Boolean   @default(false)
+  link                 String?
+  createdAt            DateTime  @default(now())
+}
+
+model SupportTicket {
+  id                   String       @id @default(uuid())
+  ticketNumber         String       @unique
+  userId               String
+  user                 User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  groupId              String?
+  group                TravelGroup? @relation(fields: [groupId], references: [id])
+  
+  category             String       // BOOKING, REFUND, GROUP_QUERY, COMPLAINT, OTHER
+  subject              String
+  message              String
+  priority             String       @default("MEDIUM") // LOW, MEDIUM, HIGH, URGENT
+  status               String       @default("OPEN")   // OPEN, IN_PROGRESS, RESOLVED, CLOSED
+  adminResponse        String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+}
+
+model SavedRoute {
+  id                   String    @id @default(uuid())
+  userId               String
+  user                 User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  originCity           String
+  destinationCity      String
+  preferredMode        String    @default("ANY")
+  alertThresholdPax    Int       @default(20)
+  createdAt            DateTime  @default(now())
+
+  @@unique([userId, originCity, destinationCity])
+}
+
+model AuditLog {
+  id                   String    @id @default(uuid())
+  adminId              String
+  admin                User      @relation("AdminAudit", fields: [adminId], references: [id])
+  action               String    // MERGE_GROUPS, CREATE_OFFER, UPDATE_STATUS, ISSUE_REFUND, etc.
+  entityType           String    // GROUP, QUOTATION, OFFER, BOOKING, USER
+  entityId             String
+  detailsJson          String?
+  timestamp            DateTime  @default(now())
+}
+
